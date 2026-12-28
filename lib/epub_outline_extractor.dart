@@ -1,4 +1,4 @@
-/// Pure-Dart EPUB structure extractor — produces a neutral [BookSection]
+/// Pure-Dart EPUB structure extractor - produces a neutral [BookSection]
 /// tree (per `quizpilgrim_book_model`) that mobile and `book_tools` consume
 /// uniformly.
 ///
@@ -17,6 +17,7 @@ export 'src/epub_guards.dart';
 export 'src/epub_image_embedding.dart';
 export 'src/epub_image_extractor_stub.dart'
     if (dart.library.io) 'src/epub_image_extractor.dart';
+export 'src/epub_image_position.dart' show ImageTextContext;
 export 'src/epub_image_types.dart';
 export 'src/epub_section_split_options.dart';
 export 'src/epub_serializer.dart';

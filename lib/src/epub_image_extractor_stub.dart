@@ -16,6 +16,7 @@ import 'package:path/path.dart' as p;
 import 'package:quizpilgrim_book_model/quizpilgrim_book_model.dart';
 
 import 'epub_guards.dart';
+import 'epub_image_position.dart';
 import 'epub_image_types.dart';
 
 const String _loggerName = 'EpubImageExtractor';
@@ -88,6 +89,10 @@ class EpubImageExtractor {
         sectionsForChapter = <BookSection>[sectionTree];
       }
 
+      final contexts = ImageTextContext.ofImagesIn(
+        chapterDoc.body ?? chapterDoc,
+      );
+
       var domIdx = 0;
       final anchorPositions = <String, int>{};
 
@@ -108,6 +113,7 @@ class EpubImageExtractor {
 
             final extracted = _materialize(
               ref: imageRef,
+              context: contexts[el] ?? const ImageTextContext(),
               chapterHref: href,
               domIndex: domIdx,
               imageBytesByHref: imageBytesByHref,
@@ -219,6 +225,7 @@ class EpubImageExtractor {
 
   ExtractedFigure? _materialize({
     required _ImageRef ref,
+    required ImageTextContext context,
     required String chapterHref,
     required int domIndex,
     required Map<String, Uint8List> imageBytesByHref,
@@ -273,6 +280,7 @@ class EpubImageExtractor {
         bytes: bytes,
         ext: ext,
         ref: ref,
+        context: context,
         chapterHref: chapterHref,
         domIndex: domIndex,
         ownerSection: ownerSection,
@@ -337,6 +345,7 @@ class EpubImageExtractor {
       bytes: processed,
       ext: ext,
       ref: ref,
+      context: context,
       chapterHref: chapterHref,
       domIndex: domIndex,
       ownerSection: ownerSection,
@@ -350,6 +359,7 @@ class EpubImageExtractor {
     required Uint8List bytes,
     required String ext,
     required _ImageRef ref,
+    required ImageTextContext context,
     required String chapterHref,
     required int domIndex,
     required BookSection ownerSection,
@@ -398,6 +408,7 @@ class EpubImageExtractor {
       bytes: bytes,
       mimeType: _mimeFromExtension(ext),
       sha256: shaHex,
+      context: context,
     );
   }
 

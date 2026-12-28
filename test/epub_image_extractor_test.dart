@@ -101,7 +101,7 @@ void main() {
       );
     });
 
-    test('duplicate bytes deduplicated by sha256 — one file, N figures', () async {
+    test('duplicate bytes deduplicated by sha256 - one file, N figures', () async {
       final png = _fakePng(seed: 0x11);
       final epub = _buildEpub(
         chapters: {
@@ -343,7 +343,7 @@ void main() {
       expect(result.figures, hasLength(1));
     });
 
-    test('output is deterministic — same EPUB → same anchors + bytes', () async {
+    test('output is deterministic - same EPUB -> same anchors + bytes', () async {
       final png = _fakePng(seed: 0x55);
       final epub = _buildEpub(
         chapters: {
@@ -406,6 +406,113 @@ void main() {
       );
 
       expect(result.figures, isEmpty);
+    });
+
+    test('images land between the paragraphs where they stood', () async {
+      final epub = _buildEpub(
+        chapters: {
+          'OEBPS/chap01.xhtml': '''<html><head><title>Not text</title></head><body>
+<h1>Chapter 1</h1>
+<p>The first paragraph introduces the topic at length.</p>
+<div><img src="images/a.png"/><h5>Figure 1.1 The first drawing</h5></div>
+<p>Text between the two drawings of this chapter.</p>
+<p>Inline <img src="images/b.png"/> icons do not split a paragraph.</p>
+<p>The last paragraph closes the chapter.</p>
+<img src="images/c.png"/>
+</body></html>''',
+        },
+        images: {
+          'OEBPS/images/a.png': _fakePng(seed: 0xAB),
+          'OEBPS/images/b.png': _fakePng(seed: 0xCD),
+          'OEBPS/images/c.png': _fakePng(seed: 0xEF),
+        },
+        manifestImages: {
+          'images/a.png': 'image/png',
+          'images/b.png': 'image/png',
+          'images/c.png': 'image/png',
+        },
+      );
+
+      final tree = await EpubExtractor().extract(epub);
+      final result = await EpubImageExtractor().extract(
+        epubBytes: epub,
+        sectionTree: tree.root,
+        targetDir: tempRoot,
+        namingScheme: (s, idx, ext) => 'fig_$idx.$ext',
+      );
+      final bySection = groupFiguresBySection(result);
+      final section = embedImagePathsInSection(
+        bySection.keys.single,
+        bySection.values.single,
+      );
+
+      final text = section.content.first;
+      final content = StructuredContent.tryParse(section.structuredContentJson)!;
+      final images = [
+        for (final block in content.annotations)
+          if (block.type == ContentBlockType.image) block,
+      ];
+      expect(images.map((b) => b.imagePath), [
+        'fig_0.png',
+        'fig_1.png',
+        'fig_2.png',
+      ]);
+      expect(images[0].start, text.indexOf('Figure 1.1'));
+      expect(
+        text.substring(images[1].start).trimLeft(),
+        startsWith('The last paragraph'),
+      );
+      expect(text.substring(images[2].start).trim(), isEmpty);
+      final starts = content.annotations.map((b) => b.start).toList();
+      expect(starts, [...starts]..sort());
+      expect(content.isValidFor(text), isTrue);
+    });
+
+    test('an image stays at the end when its surroundings are ambiguous', () {
+      const plain = 'Same words again.\nSame words again.\nThe end.';
+      final section = BookSection(
+        title: 'Ch',
+        location: const EpubChapterLocation(spineIndex: 0, href: 'c.xhtml'),
+        content: const [plain],
+      );
+      ExtractedFigure figure(ImageTextContext context) => ExtractedFigure(
+            figure: const Figure(
+              path: 'figs/0.png',
+              anchor: 'c.xhtml:0',
+              source: 'epub_img_tag',
+              sourceHref: 'c.xhtml',
+              domIndex: 0,
+            ),
+            absolutePath: '/tmp/0.png',
+            ownerSection: section,
+            sectionLocalIndex: 0,
+            context: context,
+          );
+      int startFor(ImageTextContext context) => StructuredContent.tryParse(
+            embedImagePathsInSection(section, [figure(context)])
+                .structuredContentJson,
+          )!
+              .annotations
+              .single
+              .start;
+
+      expect(
+        startFor(const ImageTextContext(after: 'samewordsagain')),
+        plain.length,
+      );
+      expect(
+        startFor(const ImageTextContext(after: 'missingfromthissection')),
+        plain.length,
+      );
+      expect(
+        startFor(
+          const ImageTextContext(
+            before: 'samewordsagain',
+            after: 'samewordsagaintheend',
+          ),
+        ),
+        plain.indexOf('Same', 1),
+      );
     });
 
     test('embedImagePathsInSection appends image blocks at end of plainText',
@@ -617,7 +724,7 @@ void main() {
 
     test('SVG with XML-numeric-encoded http scheme is rejected (SSRF bypass)',
         () async {
-      // `http&#58;//evil/x.png` — the `:` is an XML numeric reference.
+      // `http&#58;//evil/x.png` - the `:` is an XML numeric reference.
       // A naive scheme check sees no colon and lets it through; we
       // decode numeric refs in the scheme position before rejecting.
       const svg = '''<?xml version="1.0" encoding="UTF-8"?>
@@ -646,7 +753,7 @@ void main() {
     });
 
     test('huge data: URI is rejected before base64.decode runs', () async {
-      // Encoded length > 2× cap → pre-decode rejection. The payload
+      // Encoded length > 2x cap -> pre-decode rejection. The payload
       // is short and incompressible-ish (a counted unique-string
       // sequence) so it doesn't trip the archive's compression-ratio
       // guard, just the data-URI cap.
@@ -665,7 +772,7 @@ void main() {
       );
       final tree = await EpubExtractor().extract(epub);
       final result = await EpubImageExtractor(
-        // 1 KB cap; encoded ~35 KB; over the 2× pre-decode bound.
+        // 1 KB cap; encoded ~35 KB; over the 2x pre-decode bound.
         guardLimits: const EpubGuardLimits(maxDataUriBytes: 1024),
       ).extract(
         epubBytes: epub,
@@ -692,7 +799,7 @@ void main() {
       // limits). The image extractor with custom limits should reject.
       // (If maxBytes is enforced, this raises EpubGuardException.)
       // Note: maxBytes is a *file* size cap; current
-      // enforceArchiveGuards does not consume it directly — it relies
+      // enforceArchiveGuards does not consume it directly - it relies
       // on caller stat()/length checks. We assert maxEntries=1 instead
       // to exercise a guard that does fire on this path.
       final tighterExtractor = EpubImageExtractor(

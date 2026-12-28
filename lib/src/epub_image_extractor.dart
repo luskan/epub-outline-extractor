@@ -1,11 +1,11 @@
-/// Shared EPUB image extractor — produces [ExtractedFigure]s for all
+/// Shared EPUB image extractor - produces [ExtractedFigure]s for all
 /// `<img>` / SVG `<image>` / `data:` URIs found across the book's
 /// chapters, mapped onto the neutral [BookSection] tree.
 ///
 /// Single source of truth for both mobile and `book_tools`; replaces the
 /// pre-Phase-4 PDF-only `FigureRenderer` for EPUB inputs.
 ///
-/// Security contract (plan §4 Phase 4):
+/// Security contract (plan section 4 Phase 4):
 ///   - Zip-slip: paths resolved via `package:path`, `..` segments and
 ///     absolute markers rejected; written paths must remain inside
 ///     `targetDir.absolute.path`.
@@ -13,7 +13,7 @@
 ///     parse; non-relative `xlink:href` schemes rejected (defends
 ///     against SSRF / local-file leakage).
 ///   - `data:` URI cap: each individual `data:` payload, after base64
-///     decode, must be ≤ `EpubGuardLimits.maxDataUriBytes` (default
+///     decode, must be <= `EpubGuardLimits.maxDataUriBytes` (default
 ///     10 MB). Over-cap URIs are skipped with a logged warning.
 ///   - Archive-level guards (zip-bomb, OOM, ZIP64) are enforced via
 ///     `enforceArchiveGuards` at entry, before `epub_pro` decoding.
@@ -33,6 +33,7 @@ import 'package:path/path.dart' as p;
 import 'package:quizpilgrim_book_model/quizpilgrim_book_model.dart';
 
 import 'epub_guards.dart';
+import 'epub_image_position.dart';
 import 'epub_image_types.dart';
 
 const String _loggerName = 'EpubImageExtractor';
@@ -50,19 +51,19 @@ class EpubImageExtractor {
   /// Walk the EPUB chapters' HTML and extract every `<img>`, SVG
   /// `<image>`, and inline `data:` URI as an [ExtractedFigure].
   ///
-  /// [epubBytes] — raw EPUB archive bytes. Validated against
+  /// [epubBytes] - raw EPUB archive bytes. Validated against
   /// [guardLimits] before any unzip happens.
   ///
-  /// [sectionTree] — neutral TOC tree (per `EpubExtractor.extract`).
+  /// [sectionTree] - neutral TOC tree (per `EpubExtractor.extract`).
   /// Used to attribute each figure to a section (the section whose
   /// fragment-anchored region of the chapter contains the image).
   ///
-  /// [targetDir] — directory where images are written. Created if
+  /// [targetDir] - directory where images are written. Created if
   /// absent. Must be writable. All written files are kept under
   /// `targetDir.absolute.path` (zip-slip defense).
   ///
-  /// [namingScheme] — caller-provided callback that maps
-  /// `(BookSection, sectionLocalIdx, extension) → relative path`.
+  /// [namingScheme] - caller-provided callback that maps
+  /// `(BookSection, sectionLocalIdx, extension) -> relative path`.
   Future<EpubImageExtractionResult> extract({
     required Uint8List epubBytes,
     required BookSection sectionTree,
@@ -77,7 +78,7 @@ class EpubImageExtractor {
     // Resolve symlinks once at entry. The lexical `p.isWithin` check
     // we run on every file path below cannot detect a symlinked
     // `targetDir` whose realpath escapes the lexical containment
-    // assumption (e.g. `/tmp/figs → /var/...`). Resolving up front
+    // assumption (e.g. `/tmp/figs -> /var/...`). Resolving up front
     // means subsequent path comparisons are against the real
     // filesystem location, not the symlink view.
     String targetAbs;
@@ -94,13 +95,13 @@ class EpubImageExtractor {
     final epubBook = await EpubReader.readBook(epubBytes);
     final content = epubBook.content;
 
-    // OPF-relative href → HTML string.
+    // OPF-relative href -> HTML string.
     final htmlByHref = <String, String>{
       for (final entry in (content?.html ?? const {}).entries)
         entry.key: entry.value.content ?? '',
     };
 
-    // OPF-relative href → image bytes.
+    // OPF-relative href -> image bytes.
     //
     // Prefer `content.images` (epub_pro classifies GIF/JPEG/PNG/SVG/BMP
     // there) but fall back to `allFiles` for `image/webp` and other
@@ -123,7 +124,7 @@ class EpubImageExtractor {
       }
     }
 
-    // Walk every HTML chapter in spine order — not just chapters that
+    // Walk every HTML chapter in spine order - not just chapters that
     // have a TOC section. Figure-heavy EPUBs sometimes carry chapters
     // whose body is essentially "<img>+caption" with no text; those
     // chapters fall out of the section tree (because EpubExtractor
@@ -138,14 +139,14 @@ class EpubImageExtractor {
     // distinct sections with the same title would collide in a
     // value-keyed Map and corrupt the per-section index.
     final sectionLocalCounter = HashMap<BookSection, int>.identity();
-    final dedupBySha = <String, _DedupSlot>{}; // sha256 → slot
+    final dedupBySha = <String, _DedupSlot>{}; // sha256 -> slot
 
     for (final href in chaptersInOrder) {
       // Look up the chapter HTML by OPF-relative href. The href stored
       // on sections matches the keys in `epub_book.content.html`.
       final htmlText = _findHtml(htmlByHref, href);
       if (htmlText == null) {
-        _logger.fine('No archive entry for chapter href "$href" — skipping');
+        _logger.fine('No archive entry for chapter href "$href" - skipping');
         continue;
       }
 
@@ -153,7 +154,7 @@ class EpubImageExtractor {
       try {
         chapterDoc = html_parser.parse(htmlText);
       } catch (e) {
-        _logger.warning('HTML parse failed for chapter "$href": $e — skipping');
+        _logger.warning('HTML parse failed for chapter "$href": $e - skipping');
         continue;
       }
 
@@ -166,10 +167,14 @@ class EpubImageExtractor {
         sectionsForChapter = <BookSection>[sectionTree];
       }
 
+      final contexts = ImageTextContext.ofImagesIn(
+        chapterDoc.body ?? chapterDoc,
+      );
+
       // Pre-order DOM walk. Track which qualifying-element index each
       // anchor was last seen at, for owner attribution.
       var domIdx = 0;
-      final anchorPositions = <String, int>{}; // id attr → domIdx
+      final anchorPositions = <String, int>{}; // id attr -> domIdx
 
       void walk(dom.Element root) {
         final stack = <dom.Element>[root];
@@ -195,6 +200,7 @@ class EpubImageExtractor {
 
             final extracted = _materialize(
               ref: imageRef,
+              context: contexts[el] ?? const ImageTextContext(),
               chapterHref: href,
               domIndex: domIdx,
               imageBytesByHref: imageBytesByHref,
@@ -211,7 +217,7 @@ class EpubImageExtractor {
             }
 
             // Qualifying elements always increment the DOM index, even
-            // if extraction failed/skipped — keeps anchors stable.
+            // if extraction failed/skipped - keeps anchors stable.
             domIdx++;
           }
 
@@ -282,7 +288,7 @@ class EpubImageExtractor {
       );
     }
     if (tag == 'image') {
-      // SVG <image> — accept either xlink:href or href.
+      // SVG <image> - accept either xlink:href or href.
       final xlink = el.attributes['xlink:href']?.trim();
       final href = el.attributes['href']?.trim();
       final src = (xlink != null && xlink.isNotEmpty)
@@ -330,6 +336,7 @@ class EpubImageExtractor {
   /// archive entry / unsupported scheme).
   ExtractedFigure? _materialize({
     required _ImageRef ref,
+    required ImageTextContext context,
     required String chapterHref,
     required int domIndex,
     required Map<String, Uint8List> imageBytesByHref,
@@ -358,7 +365,7 @@ class EpubImageExtractor {
           _logger.warning(
             'data: URI in "$chapterHref" at DOM idx $domIndex '
             '(encoded length $encodedLen) exceeds pre-decode bound '
-            '$maxEncoded (≈2× EPUB_MAX_DATA_URI_BYTES) — skipped',
+            '$maxEncoded (~2x EPUB_MAX_DATA_URI_BYTES) - skipped',
           );
           return null;
         }
@@ -374,7 +381,7 @@ class EpubImageExtractor {
         _logger.warning(
           'data: URI in "$chapterHref" at DOM idx $domIndex '
           '(${decoded.bytes.length} bytes) exceeds '
-          'EPUB_MAX_DATA_URI_BYTES=${guardLimits.maxDataUriBytes} — skipped',
+          'EPUB_MAX_DATA_URI_BYTES=${guardLimits.maxDataUriBytes} - skipped',
         );
         return null;
       }
@@ -385,7 +392,7 @@ class EpubImageExtractor {
       if (bytes == null) {
         _logger.warning(
           'data: URI in "$chapterHref" at DOM idx $domIndex rejected '
-          '(SVG sanitization failed — DOCTYPE/ENTITY or unsafe href)',
+          '(SVG sanitization failed - DOCTYPE/ENTITY or unsafe href)',
         );
         return null;
       }
@@ -393,6 +400,7 @@ class EpubImageExtractor {
         bytes: bytes,
         ext: ext,
         ref: ref,
+        context: context,
         chapterHref: chapterHref,
         domIndex: domIndex,
         targetDir: targetDir,
@@ -406,13 +414,13 @@ class EpubImageExtractor {
 
     // ----- Same-archive ref -----
     // Reject anything with an explicit scheme (http:, https:, file:,
-    // etc.) — defends against SSRF / local-file leakage and matches
+    // etc.) - defends against SSRF / local-file leakage and matches
     // the "same-archive only" plan contract.
     final parsed = Uri.tryParse(src);
     if (parsed != null && parsed.hasScheme) {
       _logger.fine(
         'Image in "$chapterHref" references non-relative URL "$src" '
-        '(scheme "${parsed.scheme}") — skipped',
+        '(scheme "${parsed.scheme}") - skipped',
       );
       return null;
     }
@@ -432,7 +440,7 @@ class EpubImageExtractor {
         RegExp(r'^[a-zA-Z]:').hasMatch(cleanedSrc)) {
       _logger.warning(
         'Image in "$chapterHref" uses Windows-style path '
-        'separators or drive marker ("$cleanedSrc") — rejected',
+        'separators or drive marker ("$cleanedSrc") - rejected',
       );
       return null;
     }
@@ -448,7 +456,7 @@ class EpubImageExtractor {
         resolvedRaw.startsWith('../')) {
       _logger.warning(
         'Image in "$chapterHref" resolves to "$resolvedRaw" '
-        '(escapes archive root) — rejected',
+        '(escapes archive root) - rejected',
       );
       return null;
     }
@@ -456,7 +464,7 @@ class EpubImageExtractor {
     final bytes = _findImage(imageBytesByHref, resolvedRaw);
     if (bytes == null) {
       _logger.fine(
-        'Image in "$chapterHref" → "$resolvedRaw" not found in archive — skipped',
+        'Image in "$chapterHref" -> "$resolvedRaw" not found in archive - skipped',
       );
       return null;
     }
@@ -465,7 +473,7 @@ class EpubImageExtractor {
     final processed = ext == 'svg' ? _sanitizeSvgBytes(bytes) : bytes;
     if (processed == null) {
       _logger.warning(
-        'SVG image in "$chapterHref" → "$resolvedRaw" rejected '
+        'SVG image in "$chapterHref" -> "$resolvedRaw" rejected '
         '(DOCTYPE/ENTITY or unsafe href)',
       );
       return null;
@@ -475,6 +483,7 @@ class EpubImageExtractor {
       bytes: processed,
       ext: ext,
       ref: ref,
+      context: context,
       chapterHref: chapterHref,
       domIndex: domIndex,
       targetDir: targetDir,
@@ -490,6 +499,7 @@ class EpubImageExtractor {
     required Uint8List bytes,
     required String ext,
     required _ImageRef ref,
+    required ImageTextContext context,
     required String chapterHref,
     required int domIndex,
     required Directory targetDir,
@@ -504,7 +514,7 @@ class EpubImageExtractor {
 
     // Dedup: if these bytes already live somewhere in targetDir, reuse
     // the existing path rather than writing a new file. Each anchor
-    // still gets its own Figure entry — N references to one path.
+    // still gets its own Figure entry - N references to one path.
     final cached = dedupBySha[shaHex];
     final relPath =
         cached?.relativePath ??
@@ -515,7 +525,7 @@ class EpubImageExtractor {
     if (!p.isWithin(targetAbs, fullPath) && fullPath != targetAbs) {
       _logger.warning(
         'namingScheme produced "$relPath" which escapes targetDir '
-        '($targetAbs) — figure rejected',
+        '($targetAbs) - figure rejected',
       );
       return null;
     }
@@ -531,7 +541,7 @@ class EpubImageExtractor {
         file.writeAsBytesSync(bytes);
       } catch (e) {
         _logger.warning(
-          'Failed to write image for anchor "$anchor" → "$fullPath": $e',
+          'Failed to write image for anchor "$anchor" -> "$fullPath": $e',
         );
         return null;
       }
@@ -557,18 +567,19 @@ class EpubImageExtractor {
       bytes: bytes,
       mimeType: _mimeFromExtension(ext),
       sha256: shaHex,
+      context: context,
     );
   }
 
   /// Sanitize SVG bytes:
   ///   - reject if content contains `<!DOCTYPE` or `<!ENTITY` (XXE).
   ///   - reject if any `xlink:href` / `href` attribute uses a
-  ///     non-relative scheme (`http:`, `https:`, `file:`, etc.) —
+  ///     non-relative scheme (`http:`, `https:`, `file:`, etc.) -
   ///     including XML-entity-encoded forms like `http&#58;//evil` or
   ///     `&#x68;ttp://evil`, which would otherwise sneak past a raw
   ///     scheme check by hiding the `:` behind a numeric reference.
   /// On rejection returns null. On success returns the (unmodified)
-  /// bytes — sanitization is reject-on-violation, not silent rewrite,
+  /// bytes - sanitization is reject-on-violation, not silent rewrite,
   /// so the caller can log a clear "rejected" reason.
   Uint8List? _sanitizeSvgBytes(Uint8List bytes) {
     final text = utf8.decode(bytes, allowMalformed: true);
@@ -602,7 +613,7 @@ class EpubImageExtractor {
   }
 
   /// Decode XML numeric character references (`&#NN;`, `&#xHH;`) in
-  /// [s]. Named entities like `&amp;` are NOT decoded — they're not a
+  /// [s]. Named entities like `&amp;` are NOT decoded - they're not a
   /// vector for hiding a colon in a URL scheme. This is intentionally
   /// permissive on malformed input: bad references are left as-is so
   /// the surrounding text scan can still reject suspicious results.

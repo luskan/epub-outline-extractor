@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:meta/meta.dart';
 import 'package:quizpilgrim_book_model/quizpilgrim_book_model.dart';
 
+import 'epub_image_position.dart';
+
 /// Per-figure result returned by [EpubImageExtractor.extract].
 ///
 /// Combines the format-neutral [Figure] (which goes into structured
@@ -38,6 +40,9 @@ class ExtractedFigure {
   /// SHA-256 hex digest of [bytes], when available.
   final String? sha256;
 
+  /// The chapter text around the image, which tells its place in the section.
+  final ImageTextContext context;
+
   const ExtractedFigure({
     required this.figure,
     required this.absolutePath,
@@ -46,6 +51,7 @@ class ExtractedFigure {
     this.bytes,
     this.mimeType,
     this.sha256,
+    this.context = const ImageTextContext(),
   });
 }
 
